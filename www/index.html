@@ -44,7 +44,9 @@
   <div class="modal" id="mod" role="dialog" aria-modal="true" aria-labelledby="mt">
     <div class="mh"><button id="cx" class="l">Batal</button><b id="mt">Transaksi baru</b><button id="del" class="r danger" style="visibility:hidden">Hapus</button></div>
     <div class="seg" id="seg"><button data-y="out" class="on">Pengeluaran</button><button data-y="in">Pemasukan</button><button data-y="tf">Transfer</button></div>
-    <div class="mc"><div class="grid" id="cats"></div><p class="hint" id="tfh" style="display:none">Pilih dompet asal dan tujuan di bawah, lalu isi jumlah yang dipindahkan. Untuk transfer atau top up yang kena biaya admin, isi kolom Biaya admin (kosongkan jika gratis).</p></div>
+    <div class="mc">
+      <button class="scanb" id="scanb" type="button"><span class="ic sm" id="scani"></span><span class="tx"><b>Scan struk belanja</b><small>Isi jumlah, tanggal & kategori otomatis dari foto</small></span></button>
+      <div class="grid" id="cats"></div><p class="hint" id="tfh" style="display:none">Pilih dompet asal dan tujuan di bawah, lalu isi jumlah yang dipindahkan. Untuk transfer atau top up yang kena biaya admin, isi kolom Biaya admin (kosongkan jika gratis).</p></div>
     <div class="pad">
       <div class="wr"><div class="sel"><select id="a1" aria-label="Dompet"></select><span class="i-slot"></span></div><div class="sel"><select id="a2" aria-label="Dompet tujuan"></select><span class="i-slot"></span></div></div>
       <div class="amt"><em class="cur">Rp</em><input id="amt" type="text" inputmode="numeric" enterkeyhint="next" autocomplete="off" placeholder="0" aria-label="Jumlah"></div>
@@ -56,13 +58,17 @@
     </div>
   </div>
 
+  <input id="fcam" type="file" accept="image/*" capture="environment" hidden>
+  <input id="fgal" type="file" accept="image/*" hidden>
   <div class="modal" id="cm" style="z-index:20"></div>
   <div class="scrim" id="scrim"><div class="sheet" id="sheet" role="dialog" aria-modal="true"></div></div>
   <div id="toast" role="status" aria-live="polite"></div>
 </div>
+<script src="lib/tesseract/tesseract.min.js"></script>
 <script src="js/icons.js"></script>
 <script src="js/xlsxwriter.js"></script>
 <script src="js/report.js"></script>
+<script src="js/scan.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

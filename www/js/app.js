@@ -418,7 +418,7 @@
   function cats() {
     var tf = ty === "tf", v1 = $("#a1").value, v2 = $("#a2").value;
     var o = function (p) { return acc.map(function (a) { return '<option value="' + esc(a.id) + '">' + p + esc(a.name) + "</option>"; }).join(""); };
-    $("#cats").style.display = tf ? "none" : "grid"; $("#tfh").style.display = tf ? "block" : "none";
+    $("#cats").style.display = tf ? "none" : "grid"; $("#scanb").style.display = ty === "out" ? "flex" : "none"; $("#tfh").style.display = tf ? "block" : "none";
     $("#a1").innerHTML = o(tf ? "Dari: " : "Dompet: "); $("#a2").innerHTML = o("Ke: ");
     $("#a1").value = AT ? (tf ? AT.from : AT.acc) : (v1 || acc[0].id);
     $("#a2").value = AT && tf ? AT.to : (v2 || (acc[1] || acc[0]).id);
@@ -516,6 +516,63 @@
     });
   }
 
+  /* ================= Scan struk ================= */
+  function scanStart() {
+    if (!window.Receipt || !Receipt.available()) return toast("Pemindai struk belum terpasang di versi ini.");
+    present("<h3>Scan struk belanja</h3><p class=\"m\">Pilih sumber foto struk.</p><div class=\"card\">" +
+      '<button class="row" data-s="cam"><div class="ic sm" style="background:var(--ac-soft);color:var(--ac)">' + svg("camera", 18) + '</div><div class="n"><div class="t">Ambil foto</div><small>Buka kamera</small></div><span class="go">' + svg("chevronR", 18) + "</span></button>" +
+      '<button class="row" data-s="gal"><div class="ic sm" style="background:var(--ac-soft);color:var(--ac)">' + svg("image", 18) + '</div><div class="n"><div class="t">Pilih dari galeri</div><small>Gunakan foto yang sudah ada</small></div><span class="go">' + svg("chevronR", 18) + "</span></button></div>" +
+      '<p class="tips">Letakkan struk di permukaan rata dengan cahaya cukup. Pastikan seluruh struk terlihat dan tidak buram. Pemindaian dilakukan di perangkat, tanpa internet.</p>' +
+      '<div class="acts"><button class="btn alt full" data-r="x">Batal</button></div>',
+      function (b, done) {
+        b.querySelector("[data-r=x]").onclick = function () { done(null); };
+        b.querySelectorAll("[data-s]").forEach(function (r) { r.onclick = function () { done(null); $(r.dataset.s === "cam" ? "#fcam" : "#fgal").click(); }; });
+      });
+  }
+
+  function scanRun(file) {
+    var over = false, close;
+    present('<h3>Memindai struk</h3><p class="m" id="sm">Menyiapkan foto\u2026</p><div class="prog"><div id="sb"></div></div><p class="tips">Biasanya 5\u201315 detik. Pemindaian pertama sedikit lebih lama.</p><div class="acts"><button class="btn alt full" data-r="x">Batalkan</button></div>',
+      function (b, done) { close = done; b.querySelector("[data-r=x]").onclick = function () { done(null); }; })
+      .then(function () { if (!over) { over = true; Receipt.cancel(); } });
+    Receipt.scan(file, function (p, msg) { var sb = $("#sb"), sm = $("#sm"); if (sb) sb.style.width = Math.round(p * 100) + "%"; if (sm) sm.textContent = msg; }, { dec: CUR.d })
+      .then(function (r) { if (over) return; over = true; close(null); scanReview(r); })
+      .catch(function (e) {
+        if (over || (e && e.message === "ABORT")) return; over = true; close(null);
+        toast(e && e.message === "NOLIB" ? "Pemindai struk belum terpasang di versi ini." : e && e.message === "TIMEOUT" ? "Pemindai gagal dimuat. Coba lagi." : "Gagal memindai struk. Coba foto yang lebih jelas.");
+      });
+  }
+
+  function scanReview(r) {
+    var names = OUT.map(function (c) { return c[0]; }), want = (r.category || "").toLowerCase();
+    var pick = names.filter(function (n) { return n.toLowerCase() === want; })[0] || names.filter(function (n) { return n.toLowerCase() === "belanja"; })[0] || "";
+    var amtStr = function (v) { return fmtAmt(String(v).replace(".", ",")); };
+    var chips = (r.candidates || []).map(function (v) { return '<button type="button" data-v="' + v + '">' + esc(cs()) + rp(v) + "</button>"; }).join("");
+    var msg = r.total ? (r.confident ? "Periksa hasil berikut, lalu ketuk Gunakan." : "Total kurang pasti. Pilih angka yang benar atau isi manual.") : "Total tidak terbaca. Isi manual atau coba foto yang lebih jelas.";
+    present("<h3>Hasil pemindaian</h3><p class=\"m\">" + msg + "</p>" +
+      '<div class="field"><label for="r-note">Toko / catatan</label><input id="r-note" type="text" maxlength="80" autocomplete="off" value="' + esc(r.merchant || "") + '"></div>' +
+      '<div class="field"><label for="r-amt">Total (' + esc(CUR.sym) + ')</label><input id="r-amt" type="text" inputmode="' + (CUR.d ? "decimal" : "numeric") + '" autocomplete="off" value="' + (r.total ? amtStr(r.total) : "") + '" placeholder="0">' + (chips ? '<div class="chips" id="r-ch">' + chips + "</div>" : "") + "</div>" +
+      '<div class="field"><label for="r-dt">Tanggal</label><input id="r-dt" type="date" value="' + (r.date || today()) + '"></div>' +
+      '<div class="field"><label for="r-cat">Kategori</label><div class="sel"><select id="r-cat">' + names.map(function (n) { return "<option" + (n === pick ? " selected" : "") + ">" + esc(n) + "</option>"; }).join("") + "</select>" + svg("chevron", 16) + "</div></div>" +
+      (r.text ? '<details class="raw"><summary>Lihat teks hasil pindai</summary><pre>' + esc(r.text.trim()) + "</pre></details>" : "") +
+      '<div class="acts"><button class="btn alt" data-r="x">Batal</button><button class="btn" data-r="ok">Gunakan</button></div>',
+      function (b, done) {
+        var am = b.querySelector("#r-amt");
+        am.oninput = function () { am.value = fmtAmt(am.value); };
+        var ch = b.querySelector("#r-ch"); if (ch) ch.onclick = function (e) { var x = e.target.closest("[data-v]"); if (x) am.value = amtStr(x.dataset.v); };
+        b.querySelector("[data-r=x]").onclick = function () { done(null); };
+        b.querySelector("[data-r=ok]").onclick = function () {
+          var v = roundC(parseFloat(am.value.replace(/\./g, "").replace(",", ".")) || 0);
+          if (!v) { am.focus(); am.style.borderColor = "var(--out)"; return; }
+          done({ amt: v, note: b.querySelector("#r-note").value.trim(), date: b.querySelector("#r-dt").value, cat: b.querySelector("#r-cat").value });
+        };
+      }).then(function (x) {
+      if (!x) return;
+      ty = "out"; cat = x.cat || null; $("#amt").value = amtStr(x.amt); $("#note").value = x.note; if (x.date) $("#dt").value = x.date;
+      dlab(); cats(); toast("Struk terisi. Pilih dompet lalu Simpan.");
+    });
+  }
+
   /* ================= Inisialisasi ================= */
   function init() {
     $("#fab").innerHTML = svg("plus", 26, 2.4);
@@ -545,6 +602,8 @@
     $("#dtb").onclick = function () { try { $("#dt").showPicker(); } catch (e) { $("#dt").click(); } };
     $("#dt").onchange = dlab;
     $("#chip").onclick = function () { if (cat) $("#note").value = cat; };
+    $("#scani").innerHTML = svg("receipt", 18); $("#scanb").onclick = scanStart;
+    ["#fcam", "#fgal"].forEach(function (id) { $(id).onchange = function (e) { var f = e.target.files[0]; e.target.value = ""; if (f) scanRun(f); }; });
     load(); applyCur(); fillMon(); render();
   }
 

@@ -50,3 +50,10 @@ Angka besar di atas Riwayat/Grafik adalah **saldo akhir** periode: saldo awal se
 Tab **Data > Pengaturan > Mata uang** memilih mata uang untuk seluruh aplikasi (±155 mata uang aktif ISO 4217, bisa dicari dengan nama atau kode).
 Simbol dan jumlah desimal (mis. IDR/JPY 0, USD/EUR 2, KWD 3) diambil dari `Intl` bawaan HP, jadi tetap offline. Format angka tetap titik ribuan dan koma desimal.
 Mengganti mata uang **tidak mengonversi** nominal yang sudah tercatat. Pilihan tersimpan di perangkat dan ikut dipakai di Excel dan PDF.
+
+## Scan struk belanja
+Di form **Transaksi baru** (tab Pengeluaran) ada tombol **Scan struk belanja**. Ambil foto atau pilih dari galeri; aplikasi membaca
+teks struk di HP (OCR offline, Tesseract.js + model bahasa Indonesia di `vendor/ocr/`) lalu mengisi **total, tanggal, nama toko, dan kategori**.
+Hasilnya ditampilkan untuk diperiksa/diubah dulu (ada pilihan angka alternatif dan teks mentah), baru dipakai mengisi form.
+Parser struk ada di `www/js/scan.js` (`Receipt.parse`), mengenali kata kunci TOTAL / GRAND TOTAL / TOTAL BAYAR, mengabaikan PPN, tunai, dan kembalian.
+Tips foto: struk rata, cahaya cukup, seluruh angka terlihat. `npm run libs` menyalin pustaka OCR ke `www/lib/tesseract/` (±10 MB di APK).
