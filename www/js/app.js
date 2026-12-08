@@ -409,7 +409,7 @@
     };
     $("#rs").onclick = function () {
       confirmD("Hapus semua transaksi?", "Seluruh riwayat transaksi akan dihapus dari perangkat ini. Pastikan Anda sudah mengekspor cadangan.", "Hapus semua").then(function (ok) {
-        if (ok) { tx = []; persist(); fillMon(); render(); toast("Semua transaksi dihapus"); }
+        if (ok) { tx = []; imgClear(); persist(); fillMon(); render(); toast("Semua transaksi dihapus"); }
       });
     };
   }
@@ -418,11 +418,11 @@
   function cats() {
     var tf = ty === "tf", v1 = $("#a1").value, v2 = $("#a2").value;
     var o = function (p) { return acc.map(function (a) { return '<option value="' + esc(a.id) + '">' + p + esc(a.name) + "</option>"; }).join(""); };
-    $("#cats").style.display = tf ? "none" : "grid"; $("#scanb").style.display = ty === "out" ? "flex" : "none"; $("#tfh").style.display = tf ? "block" : "none";
+    $("#cats").style.display = tf ? "none" : "grid"; $("#tfh").style.display = tf ? "block" : "none";
     $("#a1").innerHTML = o(tf ? "Dari: " : "Dompet: "); $("#a2").innerHTML = o("Ke: ");
     $("#a1").value = AT ? (tf ? AT.from : AT.acc) : (v1 || acc[0].id);
     $("#a2").value = AT && tf ? AT.to : (v2 || (acc[1] || acc[0]).id);
-    $("#a2").parentNode.style.display = tf ? "" : "none"; $("#feew").style.display = tf ? "" : "none";
+    $("#a2").parentNode.style.display = tf ? "" : "none"; $("#feew").style.display = (tf || (feeOpen && ty === "out")) ? "" : "none";
     $("#cats").innerHTML = (ty === "in" ? IN : OUT).map(function (c) {
       return '<button data-c="' + esc(c[0]) + '" class="' + (cat === c[0] ? "sel" : "") + '">' + badge(c[1], c[2]) + "<span>" + esc(c[0]) + "</span></button>";
     }).join("") + '<button id="cset" class="plain"><div class="ic">' + svg("settings", 22) + "</div><span>Atur</span></button>";
@@ -434,11 +434,12 @@
     var t = tx.find(function (x) { return x.id === id; });
     if (t && t.tfid) { var par = tx.find(function (x) { return x.id === t.tfid; }); if (par) { t = par; id = par.id; } }
     eid = id || null;
-    var fx = t && t.type === "tf" ? tx.find(function (x) { return x.tfid === t.id; }) : null;
+    var fx = t ? tx.find(function (x) { return x.tfid === t.id; }) : null;
+    feeOpen = !!fx && t.type === "out"; att = { blob: null, saved: !!(t && t.img), removed: false };
     $("#fee").value = fx ? fmtAmt(String(fx.amount)) : "";
     ty = t ? t.type : (f || "out"); cat = t ? t.cat : null; AT = t;
     $("#amt").value = t ? fmtAmt(String(t.amount).replace(".", ",")) : ""; $("#note").value = t ? t.note : ""; $("#dt").value = t ? t.date : today();
-    $("#del").style.visibility = t ? "visible" : "hidden"; dlab(); $("#mt").textContent = t ? "Ubah transaksi" : "Transaksi baru"; cats(); AT = null; $("#mod").classList.add("show");
+    $("#del").style.visibility = t ? "visible" : "hidden"; attRender(); dlab(); $("#mt").textContent = t ? "Ubah transaksi" : "Transaksi baru"; cats(); AT = null; $("#mod").classList.add("show");
   }
   function doSave() {
     var a = roundC(amtVal()), tf = ty === "tf";
@@ -448,8 +449,10 @@
     var o = { type: ty, cat: tf ? "Transfer" : cat, amount: a, note: $("#note").value.trim(), date: $("#dt").value || today() };
     if (tf) { o.from = $("#a1").value; o.to = $("#a2").value; } else o.acc = $("#a1").value;
     var pid = eid || Date.now();
+    if (att.blob) { o.img = 1; imgPut(pid, att.blob).catch(function () { toast("Foto lampiran tidak tersimpan."); }); }
+    else if (att.removed) { o.img = 0; imgDel(pid); }
     if (eid) Object.assign(tx.find(function (x) { return x.id === eid; }), o); else tx.push(Object.assign({ id: pid }, o));
-    syncFee(pid, tf ? feeVal() : 0, o);
+    syncFee(pid, (tf || (feeOpen && ty === "out")) ? feeVal() : 0, o);
     persist(); $("#mod").classList.remove("show"); fillMon(); render(); toast(eid ? "Transaksi diperbarui" : "Transaksi disimpan");
   }
 
@@ -460,7 +463,7 @@
     var f = tx.find(function (x) { return x.tfid === pid; });
     if (!fee) { if (f) tx = tx.filter(function (x) { return x !== f; }); return; }
     if (!OUT.some(function (c) { return c[0] === FEE_CAT; })) OUT.push([FEE_CAT, "bank", "#64748b"]);
-    var d = { type: "out", cat: FEE_CAT, amount: fee, note: "Biaya admin transfer", date: o.date, acc: o.from, tfid: pid };
+    var d = { type: "out", cat: FEE_CAT, amount: fee, note: "Biaya admin transfer", date: o.date, acc: o.from || o.acc, tfid: pid };
     if (f) Object.assign(f, d); else tx.push(Object.assign({ id: pid - 0.5 }, d));
   }
 
@@ -516,13 +519,37 @@
     });
   }
 
-  /* ================= Scan struk ================= */
+  /* ================= Lampiran foto (IndexedDB) ================= */
+  var feeOpen = false, att = { blob: null, saved: false, removed: false }, attUrl = null, thumbBlob = null;
+  function idb() {
+    return new Promise(function (ok, no) {
+      if (!window.indexedDB) return no(new Error("no idb"));
+      var r = indexedDB.open("pk_img_v1", 1); r.onupgradeneeded = function () { r.result.createObjectStore("img"); }; r.onsuccess = function () { ok(r.result); }; r.onerror = function () { no(r.error); };
+    });
+  }
+  function idbDo(mode, fn) {
+    return idb().then(function (db) { return new Promise(function (ok, no) { var t = db.transaction("img", mode), rq = fn(t.objectStore("img")); t.oncomplete = function () { ok(rq && rq.result); }; t.onerror = function () { no(t.error); }; }); });
+  }
+  var imgPut = function (id, blob) { return idbDo("readwrite", function (st) { return st.put(blob, String(id)); }); };
+  var imgGet = function (id) { return idbDo("readonly", function (st) { return st.get(String(id)); }); };
+  var imgDel = function (id) { return idbDo("readwrite", function (st) { return st.delete(String(id)); }).catch(function () { }); };
+  var imgClear = function () { return idbDo("readwrite", function (st) { return st.clear(); }).catch(function () { }); };
+  function attRender() {
+    var w = $("#attw"), has = !!(att.blob || (att.saved && !att.removed));
+    w.style.display = has ? "flex" : "none"; if (!has) return;
+    (att.blob ? Promise.resolve(att.blob) : imgGet(eid)).then(function (b) {
+      if (!b) { w.style.display = "none"; return; }
+      if (attUrl) URL.revokeObjectURL(attUrl); attUrl = URL.createObjectURL(b); $("#attimg").src = attUrl;
+    }).catch(function () { w.style.display = "none"; });
+  }
+
+  /* ================= Scan struk & bukti transfer ================= */
   function scanStart() {
-    if (!window.Receipt || !Receipt.available()) return toast("Pemindai struk belum terpasang di versi ini.");
-    present("<h3>Scan struk belanja</h3><p class=\"m\">Pilih sumber foto struk.</p><div class=\"card\">" +
-      '<button class="row" data-s="cam"><div class="ic sm" style="background:var(--ac-soft);color:var(--ac)">' + svg("camera", 18) + '</div><div class="n"><div class="t">Ambil foto</div><small>Buka kamera</small></div><span class="go">' + svg("chevronR", 18) + "</span></button>" +
-      '<button class="row" data-s="gal"><div class="ic sm" style="background:var(--ac-soft);color:var(--ac)">' + svg("image", 18) + '</div><div class="n"><div class="t">Pilih dari galeri</div><small>Gunakan foto yang sudah ada</small></div><span class="go">' + svg("chevronR", 18) + "</span></button></div>" +
-      '<p class="tips">Letakkan struk di permukaan rata dengan cahaya cukup. Pastikan seluruh struk terlihat dan tidak buram. Pemindaian dilakukan di perangkat, tanpa internet.</p>' +
+    if (!window.Receipt || !Receipt.available()) return toast("Pemindai belum terpasang di versi ini.");
+    present("<h3>Scan struk / bukti transfer</h3><p class=\"m\">Pilih sumber foto.</p><div class=\"card\">" +
+      '<button class="row" data-s="gal"><div class="ic sm" style="background:var(--ac-soft);color:var(--ac)">' + svg("image", 18) + '</div><div class="n"><div class="t">Pilih dari galeri</div><small>Screenshot e-wallet / m-banking atau foto struk</small></div><span class="go">' + svg("chevronR", 18) + "</span></button>" +
+      '<button class="row" data-s="cam"><div class="ic sm" style="background:var(--ac-soft);color:var(--ac)">' + svg("camera", 18) + '</div><div class="n"><div class="t">Ambil foto</div><small>Foto struk kertas dengan kamera</small></div><span class="go">' + svg("chevronR", 18) + "</span></button></div>" +
+      '<p class="tips">Bisa untuk struk belanja, bukti transfer bank, top up, dan transaksi GoPay, OVO, DANA, ShopeePay, BCA, BRI, Mandiri, dan lainnya. Screenshot paling akurat; foto struk harus jelas dan tidak miring. Pemindaian dilakukan di perangkat, tanpa internet.</p>' +
       '<div class="acts"><button class="btn alt full" data-r="x">Batal</button></div>',
       function (b, done) {
         b.querySelector("[data-r=x]").onclick = function () { done(null); };
@@ -531,45 +558,86 @@
   }
 
   function scanRun(file) {
-    var over = false, close;
-    present('<h3>Memindai struk</h3><p class="m" id="sm">Menyiapkan foto\u2026</p><div class="prog"><div id="sb"></div></div><p class="tips">Biasanya 5\u201315 detik. Pemindaian pertama sedikit lebih lama.</p><div class="acts"><button class="btn alt full" data-r="x">Batalkan</button></div>',
+    var over = false, close; thumbBlob = null;
+    Receipt.thumb(file).then(function (b) { thumbBlob = b; }).catch(function () { thumbBlob = null; });
+    present('<h3>Memindai</h3><p class="m" id="sm">Menyiapkan foto…</p><div class="prog"><div id="sb"></div></div><p class="tips">Biasanya 5–15 detik. Pemindaian pertama sedikit lebih lama.</p><div class="acts"><button class="btn alt full" data-r="x">Batalkan</button></div>',
       function (b, done) { close = done; b.querySelector("[data-r=x]").onclick = function () { done(null); }; })
       .then(function () { if (!over) { over = true; Receipt.cancel(); } });
     Receipt.scan(file, function (p, msg) { var sb = $("#sb"), sm = $("#sm"); if (sb) sb.style.width = Math.round(p * 100) + "%"; if (sm) sm.textContent = msg; }, { dec: CUR.d })
       .then(function (r) { if (over) return; over = true; close(null); scanReview(r); })
       .catch(function (e) {
         if (over || (e && e.message === "ABORT")) return; over = true; close(null);
-        toast(e && e.message === "NOLIB" ? "Pemindai struk belum terpasang di versi ini." : e && e.message === "TIMEOUT" ? "Pemindai gagal dimuat. Coba lagi." : "Gagal memindai struk. Coba foto yang lebih jelas.");
+        toast(e && e.message === "NOLIB" ? "Pemindai belum terpasang di versi ini." : e && e.message === "TIMEOUT" ? "Pemindai gagal dimuat. Coba lagi." : "Gagal memindai. Coba gambar yang lebih jelas.");
       });
   }
 
+  /* Cocokkan nama bank / e-wallet pada bukti dengan nama dompet pengguna */
+  function walletFor(p) {
+    if (!p) return null; var n = p.name.toLowerCase();
+    var a = acc.filter(function (x) { return x.name.toLowerCase().indexOf(n) >= 0; })[0] ||
+      acc.filter(function (x) { return (p.type === "ewallet" ? /dompet|digital|e-?wallet|wallet|pay/i : /rekening|bank|tabungan|atm/i).test(x.name); })[0];
+    return a ? a.id : null;
+  }
+
   function scanReview(r) {
-    var names = OUT.map(function (c) { return c[0]; }), want = (r.category || "").toLowerCase();
-    var pick = names.filter(function (n) { return n.toLowerCase() === want; })[0] || names.filter(function (n) { return n.toLowerCase() === "belanja"; })[0] || "";
-    var amtStr = function (v) { return fmtAmt(String(v).replace(".", ",")); };
+    var amtStr = function (v) { return fmtAmt(String(v).replace(".", ",")); }, provs = r.providers || [];
+    var type = r.kind === "topup" ? "tf" : r.kind === "income" ? "in" : "out";
+    var ew = provs.filter(function (p) { return p.type === "ewallet"; })[0], bk = provs.filter(function (p) { return p.type === "bank"; })[0];
+    var w1, w2;
+    if (type === "tf") {
+      w1 = walletFor(bk) || acc[0].id; w2 = walletFor(ew) || (acc.filter(function (x) { return x.id !== w1; })[0] || acc[0]).id;
+    } else { w1 = provs.map(walletFor).filter(Boolean)[0] || acc[0].id; w2 = (acc.filter(function (x) { return x.id !== w1; })[0] || acc[0]).id; }
+    var note = r.kind === "receipt" ? r.merchant : r.kind === "transfer" ? (r.memo || (r.party ? "Transfer ke " + r.party : "Transfer")) : r.kind === "payment" ? (r.party || r.memo) :
+      r.kind === "income" ? (r.party ? "Dari " + r.party : r.memo || "Transfer masuk") : "Top up " + (ew ? ew.name : "saldo");
+    var names = function (t) { return (t === "in" ? IN : OUT).map(function (c) { return c[0]; }); };
+    var defCat = function (t) {
+      var l = names(t), has = function (n) { return l.filter(function (x) { return x.toLowerCase() === n.toLowerCase(); })[0]; };
+      if (t === "in") return has("Lainnya") || l[0];
+      if (r.kind === "transfer") return has("Sosial") || has("Lainnya") || l[0];
+      return (r.category && has(r.category)) || has("Belanja") || l[0];
+    };
+    var kindMsg = { receipt: "Struk belanja terdeteksi.", transfer: "Bukti transfer terdeteksi.", topup: "Top up / isi saldo terdeteksi.", income: "Dana masuk terdeteksi.", payment: "Pembayaran digital terdeteksi." }[r.kind] || "";
+    var msg = kindMsg + " " + (r.total ? (r.confident || r.kind !== "receipt" ? "Periksa lalu ketuk Gunakan." : "Total kurang pasti, pilih angka yang benar atau isi manual.") : "Jumlah tidak terbaca. Isi manual atau coba gambar yang lebih jelas.");
     var chips = (r.candidates || []).map(function (v) { return '<button type="button" data-v="' + v + '">' + esc(cs()) + rp(v) + "</button>"; }).join("");
-    var msg = r.total ? (r.confident ? "Periksa hasil berikut, lalu ketuk Gunakan." : "Total kurang pasti. Pilih angka yang benar atau isi manual.") : "Total tidak terbaca. Isi manual atau coba foto yang lebih jelas.";
-    present("<h3>Hasil pemindaian</h3><p class=\"m\">" + msg + "</p>" +
-      '<div class="field"><label for="r-note">Toko / catatan</label><input id="r-note" type="text" maxlength="80" autocomplete="off" value="' + esc(r.merchant || "") + '"></div>' +
-      '<div class="field"><label for="r-amt">Total (' + esc(CUR.sym) + ')</label><input id="r-amt" type="text" inputmode="' + (CUR.d ? "decimal" : "numeric") + '" autocomplete="off" value="' + (r.total ? amtStr(r.total) : "") + '" placeholder="0">' + (chips ? '<div class="chips" id="r-ch">' + chips + "</div>" : "") + "</div>" +
+    var opts = function (list, sel) { return list.map(function (a) { return '<option value="' + esc(a.id) + '"' + (a.id === sel ? " selected" : "") + ">" + esc(a.name) + "</option>"; }).join(""); };
+    var chev = svg("chevron", 16);
+    present("<h3>Hasil pemindaian</h3><p class=\"m\">" + esc(msg) + "</p>" +
+      '<div class="field"><div class="seg" id="r-seg"><button type="button" data-y="out">Pengeluaran</button><button type="button" data-y="in">Pemasukan</button><button type="button" data-y="tf">Transfer</button></div></div>' +
+      '<div class="field"><label for="r-note">Catatan</label><input id="r-note" type="text" maxlength="80" autocomplete="off" value="' + esc(note || "") + '"></div>' +
+      '<div class="field"><label for="r-amt">Jumlah (' + esc(CUR.sym) + ')</label><input id="r-amt" type="text" inputmode="' + (CUR.d ? "decimal" : "numeric") + '" autocomplete="off" value="' + (r.total ? amtStr(r.total) : "") + '" placeholder="0">' + (chips ? '<div class="chips" id="r-ch">' + chips + "</div>" : "") + "</div>" +
+      '<div class="field" id="r-feew"><label for="r-fee">Biaya admin (opsional)</label><input id="r-fee" type="text" inputmode="' + (CUR.d ? "decimal" : "numeric") + '" autocomplete="off" value="' + (r.fee ? amtStr(r.fee) : "") + '" placeholder="Gratis"></div>' +
       '<div class="field"><label for="r-dt">Tanggal</label><input id="r-dt" type="date" value="' + (r.date || today()) + '"></div>' +
-      '<div class="field"><label for="r-cat">Kategori</label><div class="sel"><select id="r-cat">' + names.map(function (n) { return "<option" + (n === pick ? " selected" : "") + ">" + esc(n) + "</option>"; }).join("") + "</select>" + svg("chevron", 16) + "</div></div>" +
+      '<div class="field" id="r-catw"><label for="r-cat">Kategori</label><div class="sel"><select id="r-cat"></select>' + chev + "</div></div>" +
+      '<div class="field" id="r-wr"><label id="r-wl">Dompet</label><div class="two"><div class="sel sm"><select id="r-a1">' + opts(acc, w1) + "</select>" + chev + '</div><div class="sel sm" id="r-a2w"><select id="r-a2">' + opts(acc, w2) + "</select>" + chev + "</div></div></div>" +
       (r.text ? '<details class="raw"><summary>Lihat teks hasil pindai</summary><pre>' + esc(r.text.trim()) + "</pre></details>" : "") +
       '<div class="acts"><button class="btn alt" data-r="x">Batal</button><button class="btn" data-r="ok">Gunakan</button></div>',
       function (b, done) {
-        var am = b.querySelector("#r-amt");
-        am.oninput = function () { am.value = fmtAmt(am.value); };
-        var ch = b.querySelector("#r-ch"); if (ch) ch.onclick = function (e) { var x = e.target.closest("[data-v]"); if (x) am.value = amtStr(x.dataset.v); };
-        b.querySelector("[data-r=x]").onclick = function () { done(null); };
-        b.querySelector("[data-r=ok]").onclick = function () {
-          var v = roundC(parseFloat(am.value.replace(/\./g, "").replace(",", ".")) || 0);
+        var q = function (id) { return b.querySelector(id); }, am = q("#r-amt"), fe = q("#r-fee"), curCat = null;
+        function paint() {
+          b.querySelectorAll("#r-seg button").forEach(function (x) { x.classList.toggle("on", x.dataset.y === type); });
+          q("#r-feew").style.display = type === "in" ? "none" : ""; q("#r-catw").style.display = type === "tf" ? "none" : "";
+          q("#r-a2w").style.display = type === "tf" ? "" : "none"; q("#r-wl").textContent = type === "tf" ? "Dari dompet → ke dompet" : "Dompet";
+          if (type !== "tf") { var l = names(type), pick = curCat && l.indexOf(curCat) >= 0 ? curCat : defCat(type); q("#r-cat").innerHTML = l.map(function (n) { return "<option" + (n === pick ? " selected" : "") + ">" + esc(n) + "</option>"; }).join(""); }
+        }
+        paint();
+        q("#r-cat").onchange = function () { curCat = this.value; };
+        q("#r-seg").onclick = function (e) { var x = e.target.closest("[data-y]"); if (x) { type = x.dataset.y; paint(); } };
+        am.oninput = function () { am.value = fmtAmt(am.value); }; fe.oninput = function () { fe.value = fmtAmt(fe.value); };
+        var ch = q("#r-ch"); if (ch) ch.onclick = function (e) { var x = e.target.closest("[data-v]"); if (x) am.value = amtStr(x.dataset.v); };
+        q("[data-r=x]").onclick = function () { done(null); };
+        q("[data-r=ok]").onclick = function () {
+          var num = function (el) { return roundC(parseFloat(el.value.replace(/\./g, "").replace(",", ".")) || 0); }, v = num(am);
           if (!v) { am.focus(); am.style.borderColor = "var(--out)"; return; }
-          done({ amt: v, note: b.querySelector("#r-note").value.trim(), date: b.querySelector("#r-dt").value, cat: b.querySelector("#r-cat").value });
+          if (type === "tf" && q("#r-a1").value === q("#r-a2").value) return toast("Dompet asal dan tujuan harus berbeda.");
+          done({ type: type, amt: v, fee: type === "in" ? 0 : num(fe), note: q("#r-note").value.trim(), date: q("#r-dt").value, cat: type === "tf" ? null : q("#r-cat").value, a1: q("#r-a1").value, a2: q("#r-a2").value });
         };
       }).then(function (x) {
       if (!x) return;
-      ty = "out"; cat = x.cat || null; $("#amt").value = amtStr(x.amt); $("#note").value = x.note; if (x.date) $("#dt").value = x.date;
-      dlab(); cats(); toast("Struk terisi. Pilih dompet lalu Simpan.");
+      ty = x.type; cat = x.cat; feeOpen = x.type === "out" && x.fee > 0;
+      $("#amt").value = amtStr(x.amt); $("#fee").value = x.fee ? amtStr(x.fee) : ""; $("#note").value = x.note; if (x.date) $("#dt").value = x.date;
+      dlab(); cats(); $("#a1").value = x.a1; if (x.type === "tf") $("#a2").value = x.a2;
+      if (thumbBlob) { att.blob = thumbBlob; att.removed = false; } attRender();
+      toast("Terisi dari pemindaian. Periksa lalu Simpan.");
     });
   }
 
@@ -581,7 +649,7 @@
     $("#cx").onclick = function () { $("#mod").classList.remove("show"); };
     $("#del").onclick = function () {
       confirmD("Hapus transaksi?", "Transaksi ini akan dihapus permanen.").then(function (ok) {
-        if (!ok) return; tx = tx.filter(function (x) { return x.id !== eid && x.tfid !== eid; }); persist(); $("#mod").classList.remove("show"); fillMon(); render(); toast("Transaksi dihapus");
+        if (!ok) return; tx = tx.filter(function (x) { return x.id !== eid && x.tfid !== eid; }); imgDel(eid); persist(); $("#mod").classList.remove("show"); fillMon(); render(); toast("Transaksi dihapus");
       });
     };
     $("#fab").onclick = function () { openM(); };
@@ -602,6 +670,11 @@
     $("#dtb").onclick = function () { try { $("#dt").showPicker(); } catch (e) { $("#dt").click(); } };
     $("#dt").onchange = dlab;
     $("#chip").onclick = function () { if (cat) $("#note").value = cat; };
+    $("#attx").innerHTML = svg("close", 18);
+    $("#attw").onclick = function (e) {
+      if (e.target.closest("#attx")) { att.blob = null; att.removed = att.saved; attRender(); return toast("Lampiran dilepas. Berlaku setelah Simpan."); }
+      if (attUrl) present('<h3>Lampiran foto</h3><img class="viewer" src="' + attUrl + '" alt="Lampiran"><div class="acts"><button class="btn alt full" data-r="x">Tutup</button></div>', function (b, d) { b.querySelector("[data-r=x]").onclick = function () { d(null); }; });
+    };
     $("#scani").innerHTML = svg("receipt", 18); $("#scanb").onclick = scanStart;
     ["#fcam", "#fgal"].forEach(function (id) { $(id).onchange = function (e) { var f = e.target.files[0]; e.target.value = ""; if (f) scanRun(f); }; });
     load(); applyCur(); fillMon(); render();

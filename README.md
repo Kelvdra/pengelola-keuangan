@@ -51,9 +51,20 @@ Tab **Data > Pengaturan > Mata uang** memilih mata uang untuk seluruh aplikasi (
 Simbol dan jumlah desimal (mis. IDR/JPY 0, USD/EUR 2, KWD 3) diambil dari `Intl` bawaan HP, jadi tetap offline. Format angka tetap titik ribuan dan koma desimal.
 Mengganti mata uang **tidak mengonversi** nominal yang sudah tercatat. Pilihan tersimpan di perangkat dan ikut dipakai di Excel dan PDF.
 
-## Scan struk belanja
+## Scan struk belanja & bukti transfer
 Di form **Transaksi baru** (tab Pengeluaran) ada tombol **Scan struk belanja**. Ambil foto atau pilih dari galeri; aplikasi membaca
 teks struk di HP (OCR offline, Tesseract.js + model bahasa Indonesia di `vendor/ocr/`) lalu mengisi **total, tanggal, nama toko, dan kategori**.
 Hasilnya ditampilkan untuk diperiksa/diubah dulu (ada pilihan angka alternatif dan teks mentah), baru dipakai mengisi form.
 Parser struk ada di `www/js/scan.js` (`Receipt.parse`), mengenali kata kunci TOTAL / GRAND TOTAL / TOTAL BAYAR, mengabaikan PPN, tunai, dan kembalian.
 Tips foto: struk rata, cahaya cukup, seluruh angka terlihat. `npm run libs` menyalin pustaka OCR ke `www/lib/tesseract/` (±10 MB di APK).
+
+### Bukti transfer, top up, e-wallet & m-banking
+Tombol scan juga membaca **screenshot** bukti transaksi (BCA, BRI, BNI, Mandiri, CIMB, Jago, SeaBank, GoPay, OVO, DANA, ShopeePay, LinkAja, dll.):
+transfer keluar → *Pengeluaran*, dana masuk → *Pemasukan*, top up/isi saldo → *Transfer* antar dompet, pembayaran QRIS → *Pengeluaran*.
+Jumlah, **biaya admin**, tanggal, penerima/pengirim, dan catatan diisi otomatis; dompet ditebak dari nama bank/e-wallet (mis. dompet "Rekening" untuk bank,
+"Dompet Digital" untuk e-wallet). Jenis dan semua isian bisa diubah di layar hasil. Screenshot mode gelap otomatis dibalik warnanya agar terbaca.
+Biaya admin pada pengeluaran dicatat sebagai pengeluaran terpisah "Biaya Admin" (sama seperti transfer).
+
+### Lampiran foto
+Foto/screenshot hasil scan dikecilkan (JPEG ±1200 px) dan disimpan di perangkat (IndexedDB) sebagai lampiran transaksi. Ketuk *Lampiran foto* saat mengubah
+transaksi untuk melihat atau melepasnya. Lampiran ikut terhapus bersama transaksinya dan **tidak** ikut ekspor Excel/CSV/PDF.
